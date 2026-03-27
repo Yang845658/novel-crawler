@@ -16,6 +16,7 @@
 
 | 站點 | URL | 狀態 | 備註 |
 |------|-----|------|------|
+| 00 小說網 | https://www.00shu.la | ✅ 完全支持 | 無反爬蟲保護 |
 | 69 書吧 | https://www.69shuba.com | ⚠️ 需手動驗證 | Cloudflare 保護嚴格 |
 | 起點中文網 | https://www.qidian.com | ⚠️ 需登錄 | 部分內容需要登錄 |
 | QQ 閱讀 | https://m.qidian.com | ⚠️ 需登錄 | 部分內容需要登錄 |

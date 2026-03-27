@@ -15,6 +15,15 @@ const path = require('path');
 
 // 站點適配器配置 - 使用多種選擇器以提高兼容性
 const siteAdapters = {
+  '00shu': {
+    name: '00 小說網',
+    patterns: ['00shu.la', '00shu.com'],
+    selectors: {
+      title: ['h1', '.book-title', '#book-title', 'title'],
+      chapterList: ['#list a', '.chapter-list a', '.catalog-list a'],
+      chapterContent: ['#content', '.content', '.chapter-content']
+    }
+  },
   '69shuba': {
     name: '69 書吧',
     patterns: ['69shuba.com', '69shu.com'],
@@ -165,8 +174,22 @@ class NovelCrawler {
         const title = $(elem).text().trim();
         const link = $(elem).attr('href');
         
-        // 過濾章節鏈接
-        if (title && link && (title.match(/第 [章回節]/) || title.match(/^\d+/) || link.includes('chapter') || link.includes('read'))) {
+        // 過濾章節鏈接 - 支持中文數字格式（如"第八百一十七章"）和阿拉伯數字
+        const isChapter = title.match(/第.*章/) || 
+                         title.match(/第.*節/) || 
+                         title.match(/第.*回/) ||
+                         title.match(/^\d+/) || 
+                         link.includes('chapter') || 
+                         link.includes('read') ||
+                         link.match(/\/\d+\.html$/);
+        
+        // 排除非章節內容（如"咕咕咕"、"请假"、"更新說明"等）
+        const isNotChapter = title.match(/^(咕咕咕 | 请假 | 請假 | 休息 | 更新 | 說明 | 公告 | 致歉 | 感謝)$/i) ||
+                            title.match(/^(请|請) 假一天$/) ||
+                            title.match(/^(请|請) 假$/) ||
+                            (title.length < 3 && !title.match(/第/));
+        
+        if (title && link && isChapter && !isNotChapter) {
           const fullUrl = link.startsWith('http') ? link : new URL(link, url).href;
           if (!chapters.find(c => c.url === fullUrl)) {
             chapters.push({ title, url: fullUrl });
