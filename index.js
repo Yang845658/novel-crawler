@@ -112,24 +112,43 @@ class NovelCrawler {
     return bookUrl;
   }
 
-  // 獲取網頁內容
-  async fetchPage(url, waitTime = 2000) {
+  // 獲取網頁內容（帶重試機制）
+  async fetchPage(url, waitTime = 2000, retries = 3) {
     await this.init();
     
-    try {
-      console.log(`  加載頁面：${url}`);
-      await this.page.goto(url, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30000
-      });
-      await this.sleep(waitTime);
-      
-      const html = await this.page.content();
-      const cheerio = require('cheerio');
-      return cheerio.load(html);
-    } catch (error) {
-      throw new Error(`頁面加載失敗：${error.message}`);
+    let lastError = null;
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      try {
+        if (attempt > 1) {
+          console.log(`    重試第 ${attempt} 次...`);
+          await this.sleep(3000 * attempt); // 遞增等待時間
+        }
+        
+        console.log(`  加載頁面：${url}`);
+        await this.page.goto(url, {
+          waitUntil: 'domcontentloaded',
+          timeout: 30000
+        });
+        await this.sleep(waitTime);
+        
+        // 檢查是否被反爬蟲
+        const pageContent = await this.page.content();
+        if (pageContent.includes('安全驗證') || pageContent.includes('Cloudflare')) {
+          throw new Error('觸發反爬蟲機制');
+        }
+        
+        const cheerio = require('cheerio');
+        return cheerio.load(pageContent);
+      } catch (error) {
+        lastError = error;
+        console.log(`    失敗：${error.message}`);
+        if (attempt < retries) {
+          await this.sleep(2000);
+        }
+      }
     }
+    
+    throw new Error(`頁面加載失敗（已重試${retries}次）: ${lastError.message}`);
   }
 
   // 提取小說信息
@@ -319,8 +338,12 @@ class NovelCrawler {
       novelContent.push('='.repeat(50));
       novelContent.push('');
 
+      // 失敗章節記錄
+      const failedChapters = [];
+      
       // 爬取章節
       console.log('\n開始下載章節...\n');
+      console.log('💡 提示：如遇網站限制，會自動重試並跳過失敗章節\n');
       
       for (let i = 0; i < chapters.length; i++) {
         const chapter = chapters[i];
@@ -337,32 +360,69 @@ class NovelCrawler {
           // 每 50 章保存一次
           if ((i + 1) % 50 === 0) {
             this.saveToFile(outputPath, novelContent.join('\n'));
+            // 保存失敗記錄
+            if (failedChapters.length > 0) {
+              this.saveFailedList(outputPath, failedChapters);
+            }
             console.log('\n  [已保存進度]');
           }
           
-          // 避免請求過快
-          await this.sleep(300);
+          // 動態調整延遲（避免被檢測）
+          const delay = 500 + Math.random() * 500; // 500-1000ms 隨機
+          await this.sleep(delay);
+          
+          // 每 100 章額外休息
+          if ((i + 1) % 100 === 0) {
+            console.log('\n  [休息 5 秒...]');
+            await this.sleep(5000);
+          }
         } catch (error) {
           console.error(`\n✗ 章節下載失敗：${chapter.title} - ${error.message}`);
-          novelContent.push(`${chapter.title}\n\n[下載失敗：${error.message}]\n\n`);
+          failedChapters.push({
+            index: i + 1,
+            title: chapter.title,
+            url: chapter.url,
+            error: error.message
+          });
+          
+          // 連續失敗 5 次，休息更久
+          if (failedChapters.length >= 5 && failedChapters.slice(-5).every(f => f.error.includes('CONNECTION'))) {
+            console.log('\n⚠️  檢測到連續失敗，休息 30 秒...');
+            await this.sleep(30000);
+          }
         }
       }
 
       // 保存最終文件
       this.saveToFile(outputPath, novelContent.join('\n'));
       
+      // 保存失敗記錄
+      if (failedChapters.length > 0) {
+        this.saveFailedList(outputPath, failedChapters);
+        console.log(`\n⚠️  有 ${failedChapters.length} 個章節下載失敗，已保存到 failed-chapters.txt`);
+      }
+      
       console.log(`\n\n✓ 爬取完成！`);
       console.log(`📁 保存位置：${outputPath}.txt`);
       console.log(`📊 總章節：${chapters.length}`);
+      console.log(`✅ 成功：${chapters.length - failedChapters.length}`);
+      console.log(`❌ 失敗：${failedChapters.length}`);
       
       return {
         title: novelInfo.title,
         chapters: chapters.length,
+        failed: failedChapters.length,
         outputPath: `${outputPath}.txt`
       };
     } finally {
       await this.close();
     }
+  }
+
+  saveFailedList(outputPath, failedChapters) {
+    const content = `失敗章節列表\n生成時間：${new Date().toISOString()}\n總數：${failedChapters.length}\n\n` +
+      failedChapters.map((f, i) => `${i + 1}. [${f.index}] ${f.title}\n   URL: ${f.url}\n   錯誤：${f.error}`).join('\n\n');
+    fs.writeFileSync(`${outputPath}-failed-chapters.txt`, content, 'utf-8');
   }
 
   saveToFile(path, content) {
